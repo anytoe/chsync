@@ -98,6 +98,7 @@ type TableProperties struct {
 	PartitionBy string
 	Settings    map[string]string
 	Projections map[string]string
+	Indexes     []Index
 	TTL         string
 }
 
@@ -417,6 +418,7 @@ func tableToProperties(t Table) *TableProperties {
 		PartitionBy: t.PartitionBy,
 		Settings:    t.Settings,
 		Projections: t.Projections,
+		Indexes:     t.Indexes,
 		TTL:         t.TTL,
 	}
 }

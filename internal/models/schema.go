@@ -65,6 +65,9 @@ type Database struct {
 // the ALTER TABLE ADD PROJECTION name (...) parens — e.g.
 // "SELECT * ORDER BY wio_root_id_from". ClickHouse exposes this via
 // system.projections.query.
+//
+// Indexes are data skipping indexes in declaration order. ClickHouse exposes
+// them via system.data_skipping_indices.
 type Table struct {
 	Name        string
 	Engine      string
@@ -75,8 +78,16 @@ type Table struct {
 	PartitionBy string
 	Settings    map[string]string
 	Projections map[string]string
+	Indexes     []Index
 	// TTL is the table TTL expression without the TTL keyword, e.g. "d + toIntervalDay(7)".
 	TTL string
+}
+
+// Index represents a data skipping index. Definition is the text after the
+// index name, e.g. "user_id TYPE bloom_filter GRANULARITY 1".
+type Index struct {
+	Name       string
+	Definition string
 }
 
 // NormalizeEngine strips cloud-specific prefixes from engine names.

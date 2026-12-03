@@ -1362,6 +1362,89 @@ func TestSyncPlanGenerator_TableProjections(t *testing.T) {
 	runTests(t, tests)
 }
 
+func TestSyncPlanGenerator_TableIndexes(t *testing.T) {
+	const bloom = "name TYPE bloom_filter GRANULARITY 1"
+	tests := []struct {
+		name           string
+		from           func() Schema
+		to             func() Schema
+		wantOperations []expectedOperation
+	}{
+		{
+			name: "new table with indexes emits INDEX inline in CREATE TABLE",
+			from: func() Schema { return baseSchema().build() },
+			to: func() Schema {
+				return baseSchema().
+					addTable("db1", "idx_case", "MergeTree", []string{"id"}, []Column{
+						{Name: "id", Type: "UInt32"},
+						{Name: "tags", Type: "Array(UInt32)"},
+					}).
+					setTableIndex("db1", "idx_case", "idx_tags", "tags TYPE bloom_filter GRANULARITY 1").
+					setTableIndex("db1", "idx_case", "idx_id", "id TYPE minmax GRANULARITY 1").
+					build()
+			},
+			wantOperations: []expectedOperation{
+				{level: LevelTable, action: ActionCreate, statements: []string{
+					"CREATE TABLE `db1`.`idx_case` (`id` UInt32, `tags` Array(UInt32), INDEX idx_tags tags TYPE bloom_filter GRANULARITY 1, INDEX idx_id id TYPE minmax GRANULARITY 1) ENGINE = MergeTree ORDER BY id;",
+				}},
+			},
+		},
+		{
+			name: "index added on target",
+			from: func() Schema { return baseSchema().build() },
+			to: func() Schema {
+				return baseSchema().setTableIndex("db1", "users", "idx_name", bloom).build()
+			},
+			wantOperations: []expectedOperation{
+				{level: LevelIndex, action: ActionCreate, statements: []string{
+					"ALTER TABLE `db1`.`users` ADD INDEX idx_name name TYPE bloom_filter GRANULARITY 1;",
+				}},
+			},
+		},
+		{
+			name: "index removed on target",
+			from: func() Schema {
+				return baseSchema().setTableIndex("db1", "users", "idx_name", bloom).build()
+			},
+			to: func() Schema { return baseSchema().build() },
+			wantOperations: []expectedOperation{
+				{level: LevelIndex, action: ActionDrop, statements: []string{
+					"ALTER TABLE `db1`.`users` DROP INDEX idx_name;",
+				}},
+			},
+		},
+		{
+			name: "index definition changed: drop + add",
+			from: func() Schema {
+				return baseSchema().setTableIndex("db1", "users", "idx_name", bloom).build()
+			},
+			to: func() Schema {
+				return baseSchema().setTableIndex("db1", "users", "idx_name", "name TYPE bloom_filter GRANULARITY 4").build()
+			},
+			wantOperations: []expectedOperation{
+				{level: LevelIndex, action: ActionDrop, statements: []string{
+					"ALTER TABLE `db1`.`users` DROP INDEX idx_name;",
+				}},
+				{level: LevelIndex, action: ActionCreate, statements: []string{
+					"ALTER TABLE `db1`.`users` ADD INDEX idx_name name TYPE bloom_filter GRANULARITY 4;",
+				}},
+			},
+		},
+		{
+			name: "identical indexes emit no operations",
+			from: func() Schema {
+				return baseSchema().setTableIndex("db1", "users", "idx_name", bloom).build()
+			},
+			to: func() Schema {
+				return baseSchema().setTableIndex("db1", "users", "idx_name", bloom).build()
+			},
+			wantOperations: []expectedOperation{},
+		},
+	}
+
+	runTests(t, tests)
+}
+
 // sampleTypeAliases returns a representative subset of the alias map that
 // system.data_type_families produces. Used in unit tests instead of a live DB query.
 func sampleTypeAliases() map[string]string {

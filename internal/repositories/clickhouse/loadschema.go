@@ -76,6 +76,11 @@ func (c *Client) LoadSchema(ctx context.Context, f Filter) (*models.Schema, erro
 		return nil, fmt.Errorf("load projections: %w", err)
 	}
 
+	indexes, err := c.loadIndexes(ctx, databases, f)
+	if err != nil {
+		return nil, fmt.Errorf("load indexes: %w", err)
+	}
+
 	functions, err := c.loadFunctions(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("load functions: %w", err)
@@ -106,6 +111,13 @@ func (c *Client) LoadSchema(ctx context.Context, f Filter) (*models.Schema, erro
 	for key, projs := range projections {
 		if t, ok := tables[key]; ok {
 			t.Projections = projs
+			tables[key] = t
+		}
+	}
+
+	for key, idx := range indexes {
+		if t, ok := tables[key]; ok {
+			t.Indexes = idx
 			tables[key] = t
 		}
 	}
@@ -570,6 +582,49 @@ func (c *Client) loadProjections(ctx context.Context, databases []string, f Filt
 		result[key][name] = body
 	}
 	return result, rows.Err()
+}
+
+// loadIndexes loads all data skipping indexes for the given databases.
+// Returns a map keyed by "database.table" → indexes in declaration order.
+// The query has no ORDER BY: ClickHouse returns the indexes of a table in
+// declaration order, and a sort would lose that.
+func (c *Client) loadIndexes(ctx context.Context, databases []string, f Filter) (map[string][]models.Index, error) {
+	if len(databases) == 0 {
+		return nil, nil
+	}
+	cond := fmt.Sprintf("database IN (%s)", quoted(databases))
+	cond += tableFilterClauses(f, "table")
+
+	query := fmt.Sprintf(
+		"SELECT database, table, name, expr, type_full, granularity FROM system.data_skipping_indices WHERE %s",
+		cond,
+	)
+	rows, err := c.Query(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("query indexes: %w", err)
+	}
+	defer rows.Close()
+
+	result := make(map[string][]models.Index)
+	for rows.Next() {
+		var dbName, tableName, name, expr, typeFull string
+		var granularity uint64
+		if err := rows.Scan(&dbName, &tableName, &name, &expr, &typeFull, &granularity); err != nil {
+			return nil, fmt.Errorf("scan index: %w", err)
+		}
+		key := dbName + "." + tableName
+		result[key] = append(result[key], models.Index{
+			Name:       name,
+			Definition: indexDefinition(expr, typeFull, granularity),
+		})
+	}
+	return result, rows.Err()
+}
+
+// indexDefinition builds the text that follows the index name in DDL,
+// e.g. "user_id TYPE bloom_filter GRANULARITY 1".
+func indexDefinition(expr, typeFull string, granularity uint64) string {
+	return fmt.Sprintf("%s TYPE %s GRANULARITY %d", expr, typeFull, granularity)
 }
 
 // loadColumns loads all columns for the given databases in a single query.

@@ -254,7 +254,7 @@ sequenceDiagram
 | SAMPLE BY change | no |
 | Projections | yes (ALTER ADD/DROP PROJECTION; inline on new tables) |
 | Constraints | no |
-| Indexes | no |
+| Indexes | yes (ALTER ADD/DROP INDEX; inline on new tables) |
 | Table settings | yes (ALTER MODIFY/RESET SETTING) |
 | Create / drop view | yes |
 | Modify view | yes (drop + recreate) |
