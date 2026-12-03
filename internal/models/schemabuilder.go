@@ -74,6 +74,7 @@ func (b *schemaBuilder) clone() *schemaBuilder {
 				PartitionBy: tbl.PartitionBy,
 				Settings:    make(map[string]string),
 				Projections: make(map[string]string),
+				Indexes:     append([]Index{}, tbl.Indexes...),
 				Columns:     make([]Column, len(tbl.Columns)),
 				TTL:         tbl.TTL,
 			}
@@ -391,6 +392,39 @@ func (b *schemaBuilder) setTableProjection(dbName, tableName, name, body string)
 			} else {
 				b.schema.Databases[i].Tables[j].Projections[name] = body
 			}
+			return b
+		}
+	}
+	return b
+}
+
+// setTableIndex sets (or replaces) a data skipping index by name on a table.
+// A new index goes to the end of the list. Passing an empty definition deletes the index. The definition is the text
+// after the index name, e.g. "name TYPE bloom_filter GRANULARITY 1".
+func (b *schemaBuilder) setTableIndex(dbName, tableName, name, definition string) *schemaBuilder {
+	for i := range b.schema.Databases {
+		if b.schema.Databases[i].Name != dbName {
+			continue
+		}
+		for j := range b.schema.Databases[i].Tables {
+			t := &b.schema.Databases[i].Tables[j]
+			if t.Name != tableName {
+				continue
+			}
+			kept := t.Indexes[:0:0]
+			replaced := false
+			for _, idx := range t.Indexes {
+				if idx.Name != name {
+					kept = append(kept, idx)
+				} else if definition != "" {
+					kept = append(kept, Index{Name: name, Definition: definition})
+					replaced = true
+				}
+			}
+			if definition != "" && !replaced {
+				kept = append(kept, Index{Name: name, Definition: definition})
+			}
+			t.Indexes = kept
 			return b
 		}
 	}

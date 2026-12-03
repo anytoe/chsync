@@ -437,6 +437,10 @@ func (g *SyncPlanGenerator) processTableChanges(dbName string, table CombinedTab
 		if ops := g.projectionOperations(dbName, table); len(ops) > 0 {
 			operations = append(operations, ops...)
 		}
+
+		// Data skipping index differences, handled like projections.
+		// Operators run MATERIALIZE INDEX themselves to index existing data.
+		operations = append(operations, g.indexOperations(dbName, table)...)
 	}
 
 	// Process column-level changes
@@ -571,6 +575,57 @@ func (g *SyncPlanGenerator) projectionOperations(dbName string, table CombinedTa
 			CanLoseData: false,
 			Statements:  []string{"ALTER TABLE " + qname + " ADD PROJECTION " + name + " (" + tgt[name] + ");"},
 			Explanation: "Add projection " + name + " on " + table.Name,
+		})
+	}
+	return ops
+}
+
+// indexOperations diffs source vs target data skipping indexes and emits
+// ALTER TABLE ADD/DROP INDEX statements. An index whose definition has
+// changed is dropped and re-added (ClickHouse has no MODIFY INDEX).
+// Drops come first, then adds, each in declaration order.
+func (g *SyncPlanGenerator) indexOperations(dbName string, table CombinedTable) []Operation {
+	src := make(map[string]string, len(table.Source.Indexes))
+	for _, idx := range table.Source.Indexes {
+		src[idx.Name] = idx.Definition
+	}
+	tgt := make(map[string]string, len(table.Target.Indexes))
+	for _, idx := range table.Target.Indexes {
+		tgt[idx.Name] = idx.Definition
+	}
+
+	var toDrop []string
+	var toAdd []string
+	for _, idx := range table.Source.Indexes {
+		if def, ok := tgt[idx.Name]; !ok || def != idx.Definition {
+			toDrop = append(toDrop, idx.Name)
+		}
+	}
+	for _, idx := range table.Target.Indexes {
+		if def, ok := src[idx.Name]; !ok || def != idx.Definition {
+			toAdd = append(toAdd, idx.Name)
+		}
+	}
+
+	var ops []Operation
+	qname := quoteIdent(dbName) + "." + quoteIdent(table.Name)
+
+	for _, name := range toDrop {
+		ops = append(ops, Operation{
+			Level:       LevelIndex,
+			Action:      ActionDrop,
+			CanLoseData: false,
+			Statements:  []string{"ALTER TABLE " + qname + " DROP INDEX " + name + ";"},
+			Explanation: "Drop index " + name + " on " + table.Name,
+		})
+	}
+	for _, name := range toAdd {
+		ops = append(ops, Operation{
+			Level:       LevelIndex,
+			Action:      ActionCreate,
+			CanLoseData: false,
+			Statements:  []string{"ALTER TABLE " + qname + " ADD INDEX " + name + " " + tgt[name] + ";"},
+			Explanation: "Add index " + name + " on " + table.Name,
 		})
 	}
 	return ops
@@ -892,6 +947,11 @@ func buildCreateTableSQL(dbName string, table CombinedTable) string {
 	}
 
 	t := table.Target
+	// Append INDEX definitions inside the CREATE TABLE parens, after the
+	// columns and before the projections, as ClickHouse prints them.
+	for _, idx := range t.Indexes {
+		colDefs = append(colDefs, "INDEX "+idx.Name+" "+idx.Definition)
+	}
 	// Append PROJECTION definitions inside the CREATE TABLE parens, in
 	// sorted order for deterministic output.
 	if len(t.Projections) > 0 {
