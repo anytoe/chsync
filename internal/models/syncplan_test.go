@@ -448,6 +448,52 @@ func TestSyncPlanGenerator_ColumnOperations(t *testing.T) {
 			wantOperations: []expectedOperation{},
 		},
 		{
+			// Both old names contain "market". Each new column must be matched only once.
+			name: "two column renames in one table",
+			from: func() Schema {
+				return baseSchema().
+					addColumn("db1", "users", "market_dma", "String").
+					addColumn("db1", "users", "last_run_date", "String").
+					addColumn("db1", "users", "first_run_market_dma", "String").
+					addColumn("db1", "users", "first_run_media_outlet", "String").
+					build()
+			},
+			to: func() Schema {
+				return baseSchema().
+					addColumn("db1", "users", "market", "String").
+					addColumn("db1", "users", "last_run_date", "String").
+					addColumn("db1", "users", "first_run_market", "String").
+					addColumn("db1", "users", "first_run_media_outlet", "String").
+					build()
+			},
+			wantOperations: []expectedOperation{
+				{level: LevelColumn, action: ActionRename, statements: []string{"ALTER TABLE `db1`.`users` RENAME COLUMN `market_dma` TO `market`;"}},
+				{level: LevelColumn, action: ActionRename, statements: []string{"ALTER TABLE `db1`.`users` RENAME COLUMN `first_run_market_dma` TO `first_run_market`;"}},
+			},
+		},
+		{
+			// Same as above, but the longer name comes first. Position breaks the tie.
+			name: "two column renames in one table - reverse order",
+			from: func() Schema {
+				return baseSchema().
+					addColumn("db1", "users", "first_run_market_dma", "String").
+					addColumn("db1", "users", "last_run_date", "String").
+					addColumn("db1", "users", "market_dma", "String").
+					build()
+			},
+			to: func() Schema {
+				return baseSchema().
+					addColumn("db1", "users", "first_run_market", "String").
+					addColumn("db1", "users", "last_run_date", "String").
+					addColumn("db1", "users", "market", "String").
+					build()
+			},
+			wantOperations: []expectedOperation{
+				{level: LevelColumn, action: ActionRename, statements: []string{"ALTER TABLE `db1`.`users` RENAME COLUMN `first_run_market_dma` TO `first_run_market`;"}},
+				{level: LevelColumn, action: ActionRename, statements: []string{"ALTER TABLE `db1`.`users` RENAME COLUMN `market_dma` TO `market`;"}},
+			},
+		},
+		{
 			name: "column rename - high similarity",
 			from: func() Schema {
 				return baseSchema().
