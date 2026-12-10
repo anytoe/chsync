@@ -330,7 +330,7 @@ func (g *SyncPlanGenerator) processTablesInDatabase(db CombinedDatabase) []Opera
 		bestSimilarity := 0.0
 
 		for _, targetTable := range targetOnlyTables {
-			if _, alreadyRenamed := renamedTables[targetTable.Name]; alreadyRenamed {
+			if isRenameTarget(targetTable.Name, renamedTables) {
 				continue
 			}
 			similarity := g.calculateTableSimilarity(&sourceTable, &targetTable)
@@ -649,25 +649,40 @@ func (g *SyncPlanGenerator) processColumnsInTable(dbName string, table CombinedT
 		}
 	}
 
-	// Find rename candidates
+	// Find rename candidates. Each target column is matched at most once.
+	// The best pairs win first; on equal similarity the closest position wins.
+	type renameCandidate struct {
+		source, target string
+		similarity     float64
+		distance       uint64
+	}
+	var candidates []renameCandidate
 	for _, sourceCol := range sourceOnlyColumns {
-		bestMatch := ""
-		bestSimilarity := 0.0
-
 		for _, targetCol := range targetOnlyColumns {
-			if _, alreadyRenamed := renamedColumns[targetCol.Name]; alreadyRenamed {
+			similarity := g.calculateColumnSimilarityWithNames(sourceCol.Name, sourceCol.Source, targetCol.Name, targetCol.Target)
+			if similarity < g.config.ColumnRenameSimilarityThreshold {
 				continue
 			}
-			similarity := g.calculateColumnSimilarityWithNames(sourceCol.Name, sourceCol.Source, targetCol.Name, targetCol.Target)
-			if similarity > bestSimilarity && similarity >= g.config.ColumnRenameSimilarityThreshold {
-				bestSimilarity = similarity
-				bestMatch = targetCol.Name
+			distance := sourceCol.Source.Position - targetCol.Target.Position
+			if targetCol.Target.Position > sourceCol.Source.Position {
+				distance = targetCol.Target.Position - sourceCol.Source.Position
 			}
+			candidates = append(candidates, renameCandidate{sourceCol.Name, targetCol.Name, similarity, distance})
 		}
-
-		if bestMatch != "" {
-			renamedColumns[sourceCol.Name] = bestMatch
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].similarity != candidates[j].similarity {
+			return candidates[i].similarity > candidates[j].similarity
 		}
+		return candidates[i].distance < candidates[j].distance
+	})
+	matchedTargets := make(map[string]bool)
+	for _, c := range candidates {
+		if _, done := renamedColumns[c.source]; done || matchedTargets[c.target] {
+			continue
+		}
+		renamedColumns[c.source] = c.target
+		matchedTargets[c.target] = true
 	}
 
 	// Build target column name list in order (non-source-only), used for FIRST/AFTER clauses.
